@@ -8,7 +8,7 @@ use std::{env::current_dir, path::PathBuf};
 
 use miette::{Context, IntoDiagnostic, miette};
 use packet_generator::generators::cpp::FileMode;
-use packet_generator::generators::write_sources;
+use packet_generator::generators::{RestructuredTextGenerator, write_sources};
 use packet_generator::kdl_parser::{Diagnostics, Document, Parser, RawParse};
 use packet_generator::{
     generators::{self, Generator, cpp::CxxGenerator},
@@ -120,7 +120,7 @@ fn main() -> Result<(), miette::Report> {
 
             let definitions = into_definitions(doc)?;
 
-            let generator = match language {
+            let generator: Box<dyn Generator> = match language {
                 cli::ProgrammingLanguage::Cxx(options) => {
                     let json_library = match options.serializer {
                         CxxSerializer::Glaze => generators::cpp::JSONLibrary::Glaze,
@@ -157,6 +157,18 @@ fn main() -> Result<(), miette::Report> {
                     };
 
                     Box::new(cxx_generator)
+                }
+
+                cli::ProgrammingLanguage::RestructuredText(options) => {
+                    let generator = RestructuredTextGenerator::new();
+
+                    let generator = if let Some(namespace) = options.namespace {
+                        generator.with_namespace(namespace)
+                    } else {
+                        generator
+                    };
+
+                    Box::new(generator)
                 }
 
                 cli::ProgrammingLanguage::Rust(_serializer) => {

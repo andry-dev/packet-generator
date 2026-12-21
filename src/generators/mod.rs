@@ -15,9 +15,12 @@ use atomicow::CowArc;
 use crate::intermediate::{DefinitionRegistry, schema::*};
 
 pub mod cpp;
+pub mod restructured_text;
 pub mod utils;
 
 pub use cpp::CxxGenerator;
+
+pub use restructured_text::RestructuredTextGenerator;
 
 #[derive(Debug, Clone)]
 pub struct GeneratedSource {

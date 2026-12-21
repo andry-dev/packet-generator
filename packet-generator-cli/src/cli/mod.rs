@@ -6,6 +6,7 @@ use bpaf::{Bpaf, Parser, long};
 
 pub mod csharp;
 pub mod cxx;
+pub mod restructured_text;
 
 /// The tool can generate bindings for one of the following programming
 /// languages. Make sure to select the one you care about.
@@ -31,6 +32,11 @@ pub struct RustOptions {
 #[derive(Debug, Clone, Bpaf)]
 pub enum ProgrammingLanguage {
     Cxx(#[bpaf(external(cxx::cxx_options))] cxx::CxxOptions),
+
+    /// C#
+    RestructuredText(
+        #[bpaf(external(restructured_text::rest_options))] restructured_text::RestOptions,
+    ),
 
     /// C#
     CSharp(#[bpaf(external(csharp::c_sharp_options))] csharp::CSharpOptions),

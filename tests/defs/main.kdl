@@ -118,7 +118,7 @@ json Main {
         doc "A map from i32 to u64"
     }
 
-    field a-complex-map type="%{i32::str => %{str => [f32::str]}}" {
+    field a-complex-map type="%{i32::str => %{str => [f32::str]::{size(1), sep(comma)}}}" {
         key "a_complex_map"
         doc "A map to a map"
     }
