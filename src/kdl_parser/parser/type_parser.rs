@@ -5,13 +5,12 @@ use winnow::{LocatingSlice, Parser};
 
 use crate::kdl_parser::SourceInfo;
 use crate::kdl_parser::parser::type_parser::combinators::TypeError;
-use crate::kdl_parser::{Diagnostic, ParsingError, schema::NumberEncoding};
+use crate::kdl_parser::{Diagnostic, ParsingError};
 
 use crate::kdl_parser::schema::DataType;
 
 pub fn generic_parse(
     input: &str,
-    _encoding: Option<NumberEncoding>,
     source_code: &Arc<SourceInfo>,
     span: SourceSpan,
 ) -> Result<DataType, ParsingError> {

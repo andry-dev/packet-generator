@@ -32,7 +32,10 @@ use crate::{
     generators::cpp::TargetLayout,
     intermediate::{
         DefinitionRegistry,
-        schema::{ArraySize, DataType, Definition, DefinitionEncoding, DefinitionRef, IntEnum},
+        schema::{
+            ArraySize, DataType, Definition, DefinitionEncoding, DefinitionRef, IntEnum,
+            JsonFieldType,
+        },
     },
 };
 
@@ -115,7 +118,19 @@ impl SymbolTable {
                     let mut alignment = 1;
 
                     for field in json.fields_any_order() {
-                        alignment = table.alignment_of(&field.type_).max(alignment);
+                        let type_alignment = match &field.field_type {
+                            JsonFieldType::Single(json_field_single) => {
+                                table.alignment_of(&json_field_single.type_)
+                            }
+
+                            JsonFieldType::Variant(json_variant_fields) => json_variant_fields
+                                .iter()
+                                .map(|f| table.alignment_of(&f.type_))
+                                .max()
+                                .unwrap_or_default(),
+                        };
+
+                        alignment = type_alignment.max(alignment);
 
                         table.fields.insert(
                             (def, field.index),

@@ -106,10 +106,18 @@ pub(super) fn generate_json_cxx(
         .fields_any_order()
         .map(|field| -> Result<String, GenerationError> {
             let field_name = symbol_table.query_field(def, field.index);
-            let mapper = get_glz_mapper(field_name, &field.type_, registry)?;
-            let key: &str = &field.key;
+            match &field.field_type {
+                JsonFieldType::Single(f) => {
+                    let mapper = get_glz_mapper(field_name, &f.type_, registry)?;
+                    let key: &str = &f.key;
 
-            Ok(format!("{TAB}{TAB}\"{key}\", {mapper}"))
+                    Ok(format!("{TAB}{TAB}\"{key}\", {mapper}"))
+                }
+
+                JsonFieldType::Variant(_fields) => {
+                    todo!("[Glaze] JSON variants are not supported yet")
+                }
+            }
         })
         .process_results(|mut x| x.join(",\n"))?;
 

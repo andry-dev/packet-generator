@@ -182,9 +182,11 @@ mod tests {
         let definition = JsonField {
             index: 0,
             name: "foo".into(),
-            key: "x".into(),
-            type_: DataType::String,
-            optional: false,
+            field_type: JsonFieldType::Single(JsonFieldSingle {
+                key: "x".into(),
+                type_: DataType::String,
+                optional: false,
+            }),
             doc: "a".into(),
             span: (0, 0).into(),
         };

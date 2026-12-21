@@ -37,7 +37,7 @@ json Main {
     This is a long documentation comment that spans multiple lines.
     """
 
-    example name="standard" """
+    example name="standard" #"""
     {
         "inc2": {},
         "inc3": {
@@ -53,9 +53,9 @@ json Main {
             }
         }
     }
-    """
+    """#
 
-    example name="with optional string" """
+    example name="with optional string" #"""
     {
         "inc2": {},
         "inc3": {
@@ -72,7 +72,7 @@ json Main {
         },
         "a_string": "foo"
     }
-    """
+    """#
 
     field included-2 type="Included2" {
         key "inc2"
@@ -84,6 +84,23 @@ json Main {
         key "inc3"
         doc "An included definition"
     }
+
+
+    // TODO(anri): Uncomment when Glaze supports variants.
+    //
+    // field int-or-string one-of {
+    //     doc "Either integer or string"
+    //
+    //     variant foo type="i32::num" {
+    //         key "foo"
+    //         doc "The variant can be of this value"
+    //     }
+    //
+    //     variant bar type="str" {
+    //         key "bar"
+    //         doc "The variant can be of this other value, too"
+    //     }
+    // }
 
     // Removing the comment /- will make this not compile
     /-field non-existent type="DoesNotExist" {

@@ -9,7 +9,7 @@ use crate::{
         DefinitionRegistry, Partial,
         schema::{
             self as intermediate, BoolEncoding as IntermediateBoolEncoding,
-            DataType as IntermediateDataType, Definition, Json, JsonField,
+            DataType as IntermediateDataType, Definition, Json, JsonField, JsonFieldType,
             NumberEncoding as IntermediateNumberEncoding,
         },
     },
@@ -17,7 +17,7 @@ use crate::{
         Diagnostic, Diagnostics,
         schema::{
             self, BoolEncoding, DataType as SchemaDataType, JsonDefinition as SchemaJsonDefinition,
-            JsonField as SchemaJsonField, NumberEncoding as SchemaNumberEncoding,
+            NumberEncoding as SchemaNumberEncoding,
         },
     },
 };
@@ -167,10 +167,10 @@ fn convert_datatype_recursive(
 }
 
 fn convert_json_datatype(
-    schema_field: &SchemaJsonField,
+    schema_datatype: &SchemaDataType,
     registry: &mut DefinitionRegistry<Partial>,
 ) -> IntermediateDataType {
-    convert_datatype_recursive(&schema_field.r#type, registry, 0)
+    convert_datatype_recursive(schema_datatype, registry, 0)
 }
 
 pub fn add_enum_definitions(
@@ -228,15 +228,36 @@ pub fn add_json_definitions(
             let field_source = Arc::clone(&field.source_info);
             let field_span = field.span;
 
-            let res = struct_def.add_field(JsonField {
+            let field_to_add = JsonField {
                 index: field.index,
                 name: field.name.clone().into(),
-                key: field.key.clone(),
-                type_: convert_json_datatype(&field, registry),
-                optional: field.optional,
                 doc: field.doc,
                 span: field.span,
-            });
+                field_type: match field.field_type {
+                    schema::JsonFieldType::Single(f) => {
+                        JsonFieldType::Single(intermediate::JsonFieldSingle {
+                            key: f.key.into(),
+                            type_: convert_json_datatype(&f.r#type, registry),
+                            optional: f.optional,
+                        })
+                    }
+
+                    schema::JsonFieldType::Variant(fields) => JsonFieldType::Variant(
+                        fields
+                            .into_iter()
+                            .map(|f| intermediate::JsonVariantField {
+                                index: f.index,
+                                name: f.name.into(),
+                                span: f.span,
+                                type_: convert_json_datatype(&f.r#type, registry),
+                                key: f.key.into(),
+                            })
+                            .collect(),
+                    ),
+                },
+            };
+
+            let res = struct_def.add_field(field_to_add);
 
             if !res {
                 diagnostics.push(Diagnostic {

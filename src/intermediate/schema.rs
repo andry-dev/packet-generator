@@ -1,4 +1,4 @@
-use std::{hash::Hash, num::NonZeroUsize, sync::Arc};
+use std::{collections::HashSet, hash::Hash, num::NonZeroUsize, sync::Arc};
 
 use indexmap::IndexMap;
 use miette::SourceSpan;
@@ -66,6 +66,12 @@ pub struct Json {
 
     fields: IndexMap<Arc<str>, JsonField>,
 
+    // Tracks the usage of keys inside fields/variants to prevent type
+    // confusion.
+    //
+    // TODO(anri): Validate this on the KDL-side and issue a diagnostic.
+    keys: HashSet<Arc<str>>,
+
     /// The documentation attached to the JSON definition.
     pub doc: String,
 
@@ -92,6 +98,7 @@ impl Json {
             index,
             name: name.into(),
             fields: IndexMap::new(),
+            keys: HashSet::new(),
             doc,
             source: defined_in_source,
             span: defined_in_span,
@@ -117,10 +124,40 @@ impl Json {
     ///
     /// Returns `false` if the field already exists.
     pub fn add_field(&mut self, field: JsonField) -> bool {
+        // Add the field if and only if the keys are unique.
+
+        let mut keys = vec![];
+
+        match &field.field_type {
+            JsonFieldType::Single(f) => {
+                if self.keys.contains(&f.key) {
+                    return false;
+                }
+
+                keys.push(&f.key);
+            }
+
+            JsonFieldType::Variant(fields) => {
+                for f in fields {
+                    if self.keys.contains(&f.key) {
+                        return false;
+                    }
+
+                    keys.push(&f.key);
+                }
+            }
+        }
+
+        // Safe to add the field now.
+
         match self.fields.entry(Arc::clone(&field.name)) {
             indexmap::map::Entry::Occupied(_) => false,
 
             indexmap::map::Entry::Vacant(entry) => {
+                for key in keys {
+                    self.keys.insert(Arc::clone(key));
+                }
+
                 entry.insert(field);
 
                 true
@@ -132,14 +169,43 @@ impl Json {
     ///
     /// Returns `false` if the field did not exist.
     pub fn remove_field(&mut self, field: &JsonField) -> bool {
+        match &field.field_type {
+            JsonFieldType::Single(f) => {
+                self.keys.remove(&f.key);
+            }
+
+            JsonFieldType::Variant(fields) => {
+                for f in fields {
+                    self.keys.remove(&f.key);
+                }
+            }
+        }
+
         self.fields.shift_remove(&field.name).is_some()
     }
 
     /// Removes a field from the JSON.
     ///
-    /// Returns `false` if the field did not exist.
+    /// Returns `false` if the field did not exist _or_ if the `key` of the
+    /// field was already used by another field.
     pub fn remove_field_by_name(&mut self, name: impl AsRef<str>) -> bool {
-        self.fields.shift_remove(name.as_ref()).is_some()
+        let Some(field) = self.fields.shift_remove(name.as_ref()) else {
+            return false;
+        };
+
+        match &field.field_type {
+            JsonFieldType::Single(f) => {
+                self.keys.remove(&f.key);
+            }
+
+            JsonFieldType::Variant(fields) => {
+                for f in fields {
+                    self.keys.remove(&f.key);
+                }
+            }
+        }
+
+        true
     }
 
     /// Returns a reference to a [`JsonField`] named `name` contained inside
@@ -268,35 +334,112 @@ pub struct JsonExample {
 pub struct JsonField {
     pub index: usize,
     pub name: Arc<str>,
-    pub key: String,
-    pub type_: DataType,
-    pub optional: bool,
     pub doc: String,
+    pub field_type: JsonFieldType,
+    pub span: SourceSpan,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, PartialOrd, Ord, Hash)]
+pub enum JsonFieldType {
+    Single(JsonFieldSingle),
+    Variant(Vec<JsonVariantField>),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, PartialOrd, Ord, Hash)]
+pub struct JsonFieldSingle {
+    pub key: Arc<str>,
+    pub optional: bool,
+    pub type_: DataType,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, PartialOrd, Ord, Hash)]
+pub struct JsonVariantField {
+    pub index: usize,
+    pub name: Arc<str>,
+    pub key: Arc<str>,
+    pub type_: DataType,
     pub span: SourceSpan,
 }
 
 /// A safe mutable view over a [`JsonField`].
 /// Crucially, it does not allow mutating the index and the name.
+#[derive(Debug)]
 pub struct JsonFieldMutView<'a> {
     pub index: usize,
     pub name: &'a str,
-    pub key: &'a mut String,
-    pub type_: &'a mut DataType,
-    pub optional: &'a mut bool,
+    pub span: &'a SourceSpan,
     pub doc: &'a mut String,
+    pub field_type: JsonFieldTypeMutView<'a>,
+}
+
+#[derive(Debug, Eq, PartialEq, PartialOrd, Ord, Hash)]
+pub enum JsonFieldTypeMutView<'a> {
+    Single(JsonFieldSingleMutView<'a>),
+    Variant(Vec<JsonVariantFieldMutView<'a>>),
+}
+
+#[derive(Debug, Eq, PartialEq, PartialOrd, Ord, Hash)]
+pub struct JsonFieldSingleMutView<'a> {
+    pub key: &'a str,
+    pub optional: &'a mut bool,
+    pub type_: &'a mut DataType,
+}
+
+#[derive(Debug, Eq, PartialEq, PartialOrd, Ord, Hash)]
+pub struct JsonVariantFieldMutView<'a> {
+    pub index: usize,
+    pub name: &'a str,
+    pub key: &'a str,
+    pub type_: &'a mut DataType,
     pub span: &'a SourceSpan,
 }
 
 impl<'a> From<&'a mut JsonField> for JsonFieldMutView<'a> {
     fn from(value: &'a mut JsonField) -> Self {
+        let field_type = (&mut value.field_type).into();
+
+        Self {
+            index: value.index,
+            name: &value.name,
+            doc: &mut value.doc,
+            span: &value.span,
+            field_type,
+        }
+    }
+}
+
+impl<'a> From<&'a mut JsonFieldSingle> for JsonFieldSingleMutView<'a> {
+    fn from(value: &'a mut JsonFieldSingle) -> Self {
+        Self {
+            key: &mut value.key,
+            optional: &mut value.optional,
+            type_: &mut value.type_,
+        }
+    }
+}
+
+impl<'a> From<&'a mut JsonVariantField> for JsonVariantFieldMutView<'a> {
+    fn from(value: &'a mut JsonVariantField) -> Self {
         Self {
             index: value.index,
             name: &value.name,
             key: &mut value.key,
             type_: &mut value.type_,
-            optional: &mut value.optional,
-            doc: &mut value.doc,
             span: &value.span,
+        }
+    }
+}
+
+impl<'a> From<&'a mut JsonFieldType> for JsonFieldTypeMutView<'a> {
+    fn from(value: &'a mut JsonFieldType) -> Self {
+        match value {
+            JsonFieldType::Single(json_field_single) => {
+                JsonFieldTypeMutView::Single(json_field_single.into())
+            }
+
+            JsonFieldType::Variant(json_variant_fields) => JsonFieldTypeMutView::Variant(
+                json_variant_fields.iter_mut().map(Into::into).collect(),
+            ),
         }
     }
 }

@@ -428,7 +428,7 @@ impl FromStr for NumberEncoding {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "str" | "string" => Ok(Self::String),
-            "int" => Ok(Self::Int),
+            "int" | "num" => Ok(Self::Int),
             _ => Err(format!("unknown encoding type `{s}`")),
         }
     }
@@ -453,23 +453,60 @@ impl FromStr for BoolEncoding {
     }
 }
 
+// #[derive(Debug)]
+// pub struct JsonField {
+//     pub index: usize,
+//
+//     pub source_info: Arc<SourceInfo>,
+//
+//     pub span: SourceSpan,
+//
+//     pub name: String,
+//
+//     pub r#type: DataType,
+//
+//     pub key: String,
+//
+//     pub doc: String,
+//
+//     pub escape: bool,
+//
+//     pub optional: bool,
+// }
+
 #[derive(Debug)]
 pub struct JsonField {
     pub index: usize,
+
+    pub name: String,
 
     pub source_info: Arc<SourceInfo>,
 
     pub span: SourceSpan,
 
-    pub name: String,
-
-    pub r#type: DataType,
-
-    pub key: String,
-
     pub doc: String,
 
-    pub escape: bool,
+    pub field_type: JsonFieldType,
+}
 
+#[derive(Debug)]
+pub enum JsonFieldType {
+    Single(JsonSingleField),
+    Variant(Vec<JsonVariantField>),
+}
+
+#[derive(Debug)]
+pub struct JsonSingleField {
+    pub key: String,
     pub optional: bool,
+    pub r#type: DataType,
+}
+
+#[derive(Debug)]
+pub struct JsonVariantField {
+    pub index: usize,
+    pub name: String,
+    pub key: String,
+    pub span: SourceSpan,
+    pub r#type: DataType,
 }

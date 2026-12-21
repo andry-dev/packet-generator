@@ -265,7 +265,17 @@ impl DefinitionRegistry<Partial> {
                 let mut dependencies = vec![];
 
                 for field in json.fields_any_order() {
-                    dependencies.append(&mut extract_dependency_from_field(&field.type_));
+                    match &field.field_type {
+                        JsonFieldType::Single(f) => {
+                            dependencies.append(&mut extract_dependency_from_field(&f.type_));
+                        }
+
+                        JsonFieldType::Variant(fields) => {
+                            for f in fields {
+                                dependencies.append(&mut extract_dependency_from_field(&f.type_));
+                            }
+                        }
+                    }
                 }
 
                 let this_def_idx = self
@@ -327,17 +337,39 @@ impl DefinitionRegistry<Partial> {
 
                 let _infallible = json.transform_fields_inplace(
                     |json_name, json_source, field| -> Result<(), Infallible> {
-                        resolve_unknown_definitions(
-                            *myself_definition,
-                            json_name,
-                            json_source,
-                            field.name,
-                            *field.span,
-                            field.type_,
-                            &self.names,
-                            &mut missing_edges,
-                            &mut diagnostics,
-                        );
+                        match field.field_type {
+                            JsonFieldTypeMutView::Single(f) => {
+                                resolve_unknown_definitions(
+                                    *myself_definition,
+                                    json_name,
+                                    json_source,
+                                    field.name,
+                                    *field.span,
+                                    f.type_,
+                                    &self.names,
+                                    &mut missing_edges,
+                                    &mut diagnostics,
+                                );
+                            }
+
+                            JsonFieldTypeMutView::Variant(fields) => {
+                                // FIXME(anri):
+                                // The diagnostics here are completely wrong.
+                                for f in fields {
+                                    resolve_unknown_definitions(
+                                        *myself_definition,
+                                        json_name,
+                                        json_source,
+                                        &format!("{}::{}", field.name, f.name),
+                                        *f.span,
+                                        f.type_,
+                                        &self.names,
+                                        &mut missing_edges,
+                                        &mut diagnostics,
+                                    );
+                                }
+                            }
+                        }
 
                         Ok(())
                     },
@@ -459,9 +491,11 @@ mod tests {
             let field = JsonField {
                 index: 0,
                 name: "bar".into(),
-                key: String::from("bar"),
-                type_: DataType::String,
-                optional: false,
+                field_type: JsonFieldType::Single(JsonFieldSingle {
+                    key: "bar".into(),
+                    type_: DataType::String,
+                    optional: false,
+                }),
                 doc: String::from("some documentation"),
                 span: SourceSpan::from((0, 0)),
             };
@@ -486,12 +520,14 @@ mod tests {
             let field = JsonField {
                 index: 0,
                 name: "has_foo".into(),
-                key: String::from("bar"),
-                type_: DataType::Definition {
-                    definition: foo_struct,
-                    encoding: DefinitionEncoding::Native,
-                },
-                optional: false,
+                field_type: JsonFieldType::Single(JsonFieldSingle {
+                    key: "bar".into(),
+                    type_: DataType::Definition {
+                        definition: foo_struct,
+                        encoding: DefinitionEncoding::Native,
+                    },
+                    optional: false,
+                }),
                 doc: String::from("some documentation"),
                 span: SourceSpan::from((0, 0)),
             };
@@ -534,12 +570,14 @@ mod tests {
             if !json.add_field(JsonField {
                 index: 0,
                 name: "value".into(),
-                key: String::from("value"),
-                type_: DataType::Unknown {
-                    encoding: DefinitionEncoding::Native,
-                    name: String::from(missing),
-                },
-                optional: false,
+                field_type: JsonFieldType::Single(JsonFieldSingle {
+                    key: "value".into(),
+                    type_: DataType::Unknown {
+                        encoding: DefinitionEncoding::Native,
+                        name: String::from(missing),
+                    },
+                    optional: false,
+                }),
                 doc: String::from("some documentation"),
                 span: SourceSpan::from((0, 0)),
             }) {

@@ -625,41 +625,63 @@ fn generate_json_cxx(
     let mut fields: Vec<_> = json.fields_any_order().collect();
 
     if matches!(field_order, FieldOrder::Aligned) {
+        let compute_alignment = |json_field: &JsonField| match &json_field.field_type {
+            JsonFieldType::Single(f) => symbols.alignment_of(&f.type_),
+
+            JsonFieldType::Variant(fields) => fields
+                .iter()
+                .map(|f| symbols.alignment_of(&f.type_))
+                .max()
+                .unwrap_or_default(),
+        };
+
+        let sort_fn = |a: &&JsonField, b: &&JsonField| {
+            let b_align = compute_alignment(b);
+            let a_align = compute_alignment(a);
+            b_align.cmp(&a_align).then_with(|| a.index.cmp(&b.index))
+        };
+
         #[cfg(feature = "parallel")]
-        fields.par_sort_unstable_by(|a, b| {
-            symbols
-                .alignment_of(&b.type_)
-                .cmp(&symbols.alignment_of(&a.type_))
-                .then_with(|| a.index.cmp(&b.index))
-        });
+        fields.par_sort_unstable_by(sort_fn);
 
         #[cfg(not(feature = "parallel"))]
-        fields.sort_unstable_by(|a, b| {
-            symbols
-                .alignment_of(&b.type_)
-                .cmp(&symbols.alignment_of(&a.type_))
-                .then_with(|| a.index.cmp(&b.index))
-        });
+        fields.sort_unstable_by(sort_fn);
     }
 
     let fields: String = fields
         .into_iter()
         .map(|field| -> Result<String, GenerationError> {
-            let mut datatype = convert_datatype(&field.type_, registry, symbols)?;
-
-            if field.optional {
-                datatype = Cow::Owned(format!("std::optional<{datatype}>"));
-            }
-
             let name = symbols.query_field(def, field.index);
-
             let doc = split_documentation(&field.doc, 0);
 
-            Ok(format!(
-                "
+            match &field.field_type {
+                JsonFieldType::Single(f) => {
+                    let mut datatype = convert_datatype(&f.type_, registry, symbols)?;
+
+                    if f.optional {
+                        datatype = Cow::Owned(format!("std::optional<{datatype}>"));
+                    }
+
+                    Ok(format!(
+                        "
 {TAB}{doc}
 {TAB}{datatype} {name};"
-            ))
+                    ))
+                }
+
+                JsonFieldType::Variant(fields) => {
+                    let datatype = fields
+                        .iter()
+                        .map(|f| convert_datatype(&f.type_, registry, symbols))
+                        .process_results(|mut iter| iter.join(", "))?;
+
+                    Ok(format!(
+                        "
+{TAB}{doc}
+{TAB}std::variant<{datatype}> {name};"
+                    ))
+                }
+            }
         })
         .process_results(|mut x| x.join("\n"))?;
 
@@ -792,9 +814,11 @@ mod tests {
         assert!(json.add_field(JsonField {
             index: 0,
             name: Arc::clone(&arced_name),
-            key: String::new(),
-            type_: DataType::String,
-            optional: false,
+            field_type: JsonFieldType::Single(JsonFieldSingle {
+                key: "k".into(),
+                type_: DataType::String,
+                optional: false,
+            }),
             doc: String::new(),
             span: (0, 0).into(),
         }));
