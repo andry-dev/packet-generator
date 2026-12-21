@@ -157,7 +157,7 @@ json Sree {
 
     field body type="str" {
         key "SREE"
-        doc "Crypted data"
+        doc "Encrypted data"
     }
 
 }
