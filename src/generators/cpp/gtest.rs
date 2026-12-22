@@ -3,7 +3,7 @@ use stringcase::Caser;
 use std::fmt::Write;
 
 use crate::{
-    generators::{GenerationError, cpp::SymbolTable},
+    generators::{GenerationError, cpp::CxxSymbolTable},
     intermediate::{
         DefinitionRegistry,
         schema::{Definition, DefinitionRef},
@@ -15,7 +15,7 @@ use super::AUTOGENERATION_NOTICE;
 pub(super) fn generate_glaze_test_file<'a>(
     registry: &'a DefinitionRegistry,
     sorted_definitions: impl Iterator<Item = &'a DefinitionRef>,
-    symbol_table: &SymbolTable,
+    symbol_table: &CxxSymbolTable,
     headers: &[String],
 ) -> Result<Option<String>, GenerationError> {
     let mut tests = String::new();

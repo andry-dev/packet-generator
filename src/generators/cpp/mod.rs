@@ -13,9 +13,10 @@ use itertools::Itertools;
 #[cfg(feature = "parallel")]
 use rayon::slice::ParallelSliceMut;
 
-use crate::generators::{GeneratedSource, GenerationError, Generator};
-use symbols::SymbolTable;
-
+use crate::generators::symbols::MemberRef;
+use crate::generators::{
+    GeneratedSource, GenerationError, Generator, cpp::symbols::CxxSymbolTable,
+};
 use crate::intermediate::{DefinitionRegistry, schema::*};
 
 /// The JSON library to use for serialization and deserialization.
@@ -219,7 +220,7 @@ struct DefinitionOutput {
 fn generate_definition(
     generator: &CxxGenerator,
     registry: &DefinitionRegistry,
-    symbols: &SymbolTable,
+    symbols: &CxxSymbolTable,
     definition: DefinitionRef,
 ) -> Result<DefinitionOutput, GenerationError> {
     let def = registry.get(definition);
@@ -247,7 +248,7 @@ fn generate_definition(
 fn generate_forward_declarations<'a>(
     registry: &'a DefinitionRegistry,
     sorted_definitions: impl Iterator<Item = &'a DefinitionRef>,
-    symbols: &SymbolTable,
+    symbols: &CxxSymbolTable,
 ) -> impl Iterator<Item = String> {
     sorted_definitions.filter_map(|&def| match registry.get(def) {
         Definition::Json(_) => {
@@ -269,7 +270,7 @@ fn generate_forward_declarations<'a>(
 fn generate_tests<'a>(
     generator: &CxxGenerator,
     registry: &'a DefinitionRegistry,
-    symbols: &SymbolTable,
+    symbols: &CxxSymbolTable,
     sorted_definitions: impl Iterator<Item = &'a DefinitionRef>,
     initial_filename: &str,
 ) -> Result<Vec<GeneratedSource>, GenerationError> {
@@ -296,7 +297,7 @@ fn generate_tests<'a>(
 
 fn generate_single_header_tests<'a>(
     registry: &'a DefinitionRegistry,
-    symbols: &SymbolTable,
+    symbols: &CxxSymbolTable,
     sorted_definitions: impl Iterator<Item = &'a DefinitionRef>,
     initial_filename: &str,
 ) -> Result<Vec<GeneratedSource>, GenerationError> {
@@ -318,7 +319,7 @@ fn generate_single_header_tests<'a>(
 
 fn generate_multiple_header_tests<'a>(
     registry: &'a DefinitionRegistry,
-    symbols: &SymbolTable,
+    symbols: &CxxSymbolTable,
     sorted_definitions: impl Iterator<Item = &'a DefinitionRef>,
     initial_filename: &str,
 ) -> Result<Vec<GeneratedSource>, GenerationError> {
@@ -352,7 +353,7 @@ fn generate_multiple_header_tests<'a>(
 fn generate_single_header_file(
     generator: &CxxGenerator,
     registry: &DefinitionRegistry,
-    symbols: &SymbolTable,
+    symbols: &CxxSymbolTable,
     sorted_definitions: &[DefinitionRef],
     initial_filename: &str,
 ) -> Result<Vec<GeneratedSource>, GenerationError> {
@@ -392,7 +393,7 @@ fn generate_single_header_file(
 fn generate_multiple_header_files(
     generator: &CxxGenerator,
     registry: &DefinitionRegistry,
-    symbols: &SymbolTable,
+    symbols: &CxxSymbolTable,
     sorted_definitions: &[DefinitionRef],
     initial_filename: &str,
 ) -> Result<Vec<GeneratedSource>, GenerationError> {
@@ -445,7 +446,7 @@ impl Generator for CxxGenerator {
             .sorted_definitions()
             .map_err(|x| GenerationError::CycleFound(x.0))?;
 
-        let symbols = symbols::SymbolTable::new(
+        let symbols = CxxSymbolTable::new(
             registry,
             &sorted_definitions,
             self.namespace.as_deref(),
@@ -514,7 +515,7 @@ impl Generator for CxxGenerator {
 fn convert_datatype<'a>(
     datatype: &DataType,
     registry: &DefinitionRegistry,
-    symbols: &'a SymbolTable,
+    symbols: &'a CxxSymbolTable,
 ) -> Result<Cow<'a, str>, GenerationError> {
     match datatype {
         DataType::I32 { .. } => Ok(Cow::Borrowed("int32_t")),
@@ -617,7 +618,7 @@ fn convert_datatype<'a>(
 
 fn generate_json_cxx(
     registry: &DefinitionRegistry,
-    symbols: &SymbolTable,
+    symbols: &CxxSymbolTable,
     json: &Json,
     def: DefinitionRef,
     field_order: FieldOrder,
@@ -651,7 +652,10 @@ fn generate_json_cxx(
     let fields: String = fields
         .into_iter()
         .map(|field| -> Result<String, GenerationError> {
-            let name = symbols.query_field(def, field.index);
+            let name = symbols.query_field(&MemberRef::JsonField {
+                def,
+                field: field.index,
+            });
             let doc = split_documentation(&field.doc, 0);
 
             match &field.field_type {
@@ -703,7 +707,7 @@ struct {struct_name} {{
 }
 
 fn generate_int_enum_cxx(
-    symbols: &SymbolTable,
+    symbols: &CxxSymbolTable,
     int_enum: &IntEnum,
     def: DefinitionRef,
 ) -> Result<String, GenerationError> {
@@ -718,7 +722,10 @@ fn generate_int_enum_cxx(
     let first_variant = variants_iter
         .next()
         .map(|variant| {
-            let name = symbols.query_field(def, variant.index);
+            let name = symbols.query_field(&MemberRef::IntEnumVariant {
+                def,
+                variant: variant.index,
+            });
 
             let start = variant.value.unwrap_or(start);
             let doc = split_documentation(&variant.doc, 1);
@@ -729,7 +736,10 @@ fn generate_int_enum_cxx(
 
     let variants_str = variants_iter
         .map(|variant| {
-            let name = symbols.query_field(def, variant.index);
+            let name = symbols.query_field(&MemberRef::IntEnumVariant {
+                def,
+                variant: variant.index,
+            });
 
             let maybe_val = variant.value.map(|v| format!(" = {v}")).unwrap_or_default();
             let doc = split_documentation(&variant.doc, 1);
@@ -752,7 +762,7 @@ enum class {enum_name} {{
 }
 
 fn generate_str_enum_cxx(
-    symbols: &SymbolTable,
+    symbols: &CxxSymbolTable,
     str_enum: &StringEnum,
     def: DefinitionRef,
 ) -> Result<String, GenerationError> {
@@ -763,7 +773,10 @@ fn generate_str_enum_cxx(
     let variants = str_enum
         .sorted_variants()
         .map(|variant| {
-            let name = symbols.query_field(def, variant.index);
+            let name = symbols.query_field(&MemberRef::StringEnumVariant {
+                def,
+                variant: variant.index,
+            });
 
             let doc = split_documentation(&variant.doc, 1);
             let val = &variant.value;

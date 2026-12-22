@@ -24,12 +24,15 @@
 //! respective [`Definition`]s from the registry (note that the names are
 //! normalized). So, the [`SymbolTable`] keeps track of the generated symbols.
 
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 use stringcase::Caser;
 
 use crate::{
-    generators::cpp::TargetLayout,
+    generators::{
+        cpp::TargetLayout,
+        symbols::{MemberRef, Symbol, SymbolTable},
+    },
     intermediate::{
         DefinitionRegistry,
         schema::{
@@ -39,33 +42,33 @@ use crate::{
     },
 };
 
-pub struct Symbol {
-    raw: Arc<str>,
+#[derive(Clone, Debug)]
+pub struct CxxData {
     type_name: Arc<str>,
     fqn: Arc<str>,
     alignment: usize,
 }
 
-impl Symbol {
+impl Symbol<CxxData> {
+    #[must_use]
     pub fn fqn(&self) -> &str {
-        &self.fqn
+        &self.extra().fqn
     }
 
+    #[must_use]
     pub fn type_name(&self) -> &str {
-        &self.type_name
-    }
-
-    pub fn raw(&self) -> &str {
-        &self.raw
+        &self.extra().type_name
     }
 
     /// File name of the header generated for this symbol.
+    #[must_use]
     pub fn header_filename(&self) -> String {
         format!("{}.hpp", self.raw())
     }
 
+    #[must_use]
     pub const fn alignment(&self) -> usize {
-        self.alignment
+        self.extra().alignment
     }
 }
 
@@ -85,14 +88,13 @@ pub fn struct_field_format(string: &str) -> String {
     string.to_snake_case()
 }
 
-pub struct SymbolTable {
-    // namespace: Option<&'a String>,
-    types: HashMap<DefinitionRef, Symbol>,
-    fields: HashMap<(DefinitionRef, usize), Arc<str>>,
+#[derive(Debug, Clone)]
+pub struct CxxSymbolTable {
+    inner: SymbolTable<CxxData>,
     layout: TargetLayout,
 }
 
-impl SymbolTable {
+impl CxxSymbolTable {
     pub fn new(
         registry: &DefinitionRegistry,
         sorted_defs: &[DefinitionRef],
@@ -100,8 +102,7 @@ impl SymbolTable {
         layout: TargetLayout,
     ) -> Self {
         let mut table = Self {
-            types: HashMap::with_capacity(registry.definition_count()),
-            fields: HashMap::with_capacity(registry.definition_count()),
+            inner: SymbolTable::with_capacity(registry.definition_count()),
             layout,
         };
 
@@ -132,16 +133,19 @@ impl SymbolTable {
 
                         alignment = type_alignment.max(alignment);
 
-                        table.fields.insert(
-                            (def, field.index),
+                        table.inner.insert_field(
+                            MemberRef::JsonField {
+                                def,
+                                field: field.index,
+                            },
                             Arc::from(struct_field_format(&field.name)),
                         );
                     }
 
-                    table.types.insert(
+                    table.inner.insert_type(
                         def,
-                        Symbol {
-                            raw: Arc::clone(&raw),
+                        Arc::clone(&raw),
+                        CxxData {
                             type_name: raw,
                             fqn,
                             alignment,
@@ -158,10 +162,10 @@ impl SymbolTable {
                         Arc::clone(&raw)
                     };
 
-                    table.types.insert(
+                    table.inner.insert_type(
                         def,
-                        Symbol {
-                            raw: Arc::clone(&raw),
+                        Arc::clone(&raw),
+                        CxxData {
                             type_name: raw,
                             fqn,
                             alignment,
@@ -169,8 +173,11 @@ impl SymbolTable {
                     );
 
                     for field in int_enum.sorted_variants() {
-                        table.fields.insert(
-                            (def, field.index),
+                        table.inner.insert_field(
+                            MemberRef::IntEnumVariant {
+                                def,
+                                variant: field.index,
+                            },
                             Arc::from(enum_variant_format(&field.name)),
                         );
                     }
@@ -184,19 +191,22 @@ impl SymbolTable {
                         Arc::clone(&raw)
                     };
 
-                    table.types.insert(
+                    table.inner.insert_type(
                         def,
-                        Symbol {
-                            raw: Arc::clone(&raw),
+                        Arc::clone(&raw),
+                        CxxData {
                             type_name: format!("{raw}::Type").into(),
                             fqn,
-                            alignment: table.layout.pointer_size,
+                            alignment: layout.pointer_size,
                         },
                     );
 
                     for field in string_enum.sorted_variants() {
-                        table.fields.insert(
-                            (def, field.index),
+                        table.inner.insert_field(
+                            MemberRef::StringEnumVariant {
+                                def,
+                                variant: field.index,
+                            },
                             Arc::from(enum_variant_format(&field.name)),
                         );
                     }
@@ -207,22 +217,12 @@ impl SymbolTable {
         table
     }
 
-    pub fn query(&self, def: DefinitionRef) -> &Symbol {
-        if let Some(sym) = self.types.get(&def) {
-            sym
-        } else {
-            unreachable!("The definition `{def:?}` must've been added to the registry!");
-        }
+    pub fn query(&self, definition: DefinitionRef) -> &Symbol<CxxData> {
+        self.inner.query(definition)
     }
 
-    pub fn query_field(&self, def: DefinitionRef, index: usize) -> &str {
-        if let Some(sym) = self.fields.get(&(def, index)).map(AsRef::as_ref) {
-            sym
-        } else {
-            unreachable!(
-                "The field at index #{index} of definition `{def:?}` must've been added to the registry!"
-            );
-        }
+    pub fn query_field(&self, member_ref: &MemberRef) -> &str {
+        self.inner.query_field(member_ref)
     }
 
     pub fn alignment_of(&self, datatype: &DataType) -> usize {
@@ -262,9 +262,7 @@ impl SymbolTable {
                 definition,
                 encoding: DefinitionEncoding::Native,
             } => {
-                let Some(sym) = self.types.get(definition) else {
-                    unreachable!("dependencies must be in topological order");
-                };
+                let sym = self.inner.query(*definition);
 
                 sym.alignment()
             }

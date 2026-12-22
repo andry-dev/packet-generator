@@ -2,7 +2,8 @@ use itertools::Itertools;
 
 use crate::generators::GenerationError;
 
-use crate::generators::cpp::SymbolTable;
+use crate::generators::cpp::symbols::CxxSymbolTable;
+use crate::generators::symbols::MemberRef;
 use crate::intermediate::{DefinitionRegistry, schema::*};
 
 const TAB: &str = "    ";
@@ -96,7 +97,7 @@ pub(super) fn generate_json_cxx(
     registry: &DefinitionRegistry,
     def: DefinitionRef,
     json: &Json,
-    symbol_table: &SymbolTable,
+    symbol_table: &CxxSymbolTable,
 ) -> Result<String, GenerationError> {
     let struct_sym = symbol_table.query(def);
 
@@ -105,7 +106,10 @@ pub(super) fn generate_json_cxx(
     let fields: String = json
         .fields_any_order()
         .map(|field| -> Result<String, GenerationError> {
-            let field_name = symbol_table.query_field(def, field.index);
+            let field_name = symbol_table.query_field(&MemberRef::JsonField {
+                def,
+                field: field.index,
+            });
             match &field.field_type {
                 JsonFieldType::Single(f) => {
                     let mapper = get_glz_mapper(field_name, &f.type_, registry)?;

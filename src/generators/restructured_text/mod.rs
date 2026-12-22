@@ -1,16 +1,111 @@
 use crate::{
-    generators::{GeneratedSource, GenerationError, Generator},
+    generators::{
+        GeneratedSource, GenerationError, Generator,
+        symbols::{MemberRef, Symbol, SymbolTable},
+    },
     intermediate::{
         DefinitionRegistry,
         schema::{
             ArraySeparator, ArraySize, BoolEncoding, DataType, Definition, DefinitionEncoding,
-            DefinitionRef, JsonFieldType,
-            NumberEncoding::{self, Number},
+            DefinitionRef, JsonFieldType, NumberEncoding,
         },
     },
 };
 
-use std::{convert, fmt::Write};
+use std::{fmt::Write, sync::Arc};
+
+#[derive(Debug, Clone)]
+struct RestData {
+    title: Arc<str>,
+    filename: Arc<str>,
+}
+
+impl Symbol<RestData> {
+    #[must_use]
+    pub fn title(&self) -> &str {
+        &self.extra().title
+    }
+
+    #[must_use]
+    pub fn filename(&self) -> &str {
+        &self.extra().filename
+    }
+}
+
+type RestSymbolTable = SymbolTable<RestData>;
+
+impl RestSymbolTable {
+    #[must_use]
+    pub fn new(registry: &DefinitionRegistry) -> Self {
+        let mut table = Self::with_capacity(registry.definition_count());
+
+        for def_ref in registry.all_definitions() {
+            let def = registry.get(def_ref);
+
+            table.insert_type(
+                def_ref,
+                def.name().into(),
+                RestData {
+                    title: stringcase::title_case(def.name()).into(),
+                    filename: format!("{}.rst", def.name()).into(),
+                },
+            );
+
+            match def {
+                Definition::Json(json) => {
+                    for field in json.fields_any_order() {
+                        table.insert_field(
+                            MemberRef::JsonField {
+                                def: def_ref,
+                                field: field.index,
+                            },
+                            stringcase::title_case(&field.name).into(),
+                        );
+
+                        if let JsonFieldType::Variant(variants) = &field.field_type {
+                            for variant in variants {
+                                table.insert_field(
+                                    MemberRef::JsonFieldVariant {
+                                        def: def_ref,
+                                        field: field.index,
+                                        variant: variant.index,
+                                    },
+                                    stringcase::title_case(&variant.name).into(),
+                                );
+                            }
+                        }
+                    }
+                }
+
+                Definition::IntEnum(int_enum) => {
+                    for variant in int_enum.sorted_variants() {
+                        table.insert_field(
+                            MemberRef::IntEnumVariant {
+                                def: def_ref,
+                                variant: variant.index,
+                            },
+                            stringcase::title_case(&variant.name).into(),
+                        );
+                    }
+                }
+
+                Definition::StringEnum(string_enum) => {
+                    for variant in string_enum.sorted_variants() {
+                        table.insert_field(
+                            MemberRef::StringEnumVariant {
+                                def: def_ref,
+                                variant: variant.index,
+                            },
+                            stringcase::title_case(&variant.name).into(),
+                        );
+                    }
+                }
+            }
+        }
+
+        table
+    }
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct RestructuredTextGenerator {
@@ -42,14 +137,18 @@ impl Generator for RestructuredTextGenerator {
     ) -> Result<Vec<super::GeneratedSource>, super::GenerationError> {
         let definitions = registry.all_definitions();
 
+        let symbols = RestSymbolTable::new(registry);
+
         let mut result = Vec::with_capacity(registry.definition_count());
 
         for def_ref in definitions {
             let def = registry.get(def_ref);
 
+            let symbol = symbols.query(def_ref);
+
             let file = GeneratedSource {
-                filename: format!("{initial_filename}/{}.rst", def.name()).into(),
-                content: generate_restructured_text(registry, (def, def_ref))?,
+                filename: format!("{initial_filename}/{}", symbol.filename()).into(),
+                content: generate_restructured_text(registry, &symbols, (def, def_ref, symbol))?,
             };
 
             result.push(file);
@@ -62,8 +161,9 @@ impl Generator for RestructuredTextGenerator {
 }
 
 fn generate_restructured_text(
-    registry: &DefinitionRegistry,
-    (def, def_ref): (&Definition, DefinitionRef),
+    _registry: &DefinitionRegistry,
+    symbols: &RestSymbolTable,
+    (def, def_ref, symbol): (&Definition, DefinitionRef, &Symbol<RestData>),
 ) -> Result<String, GenerationError> {
     let mut content = String::new();
 
@@ -71,29 +171,34 @@ fn generate_restructured_text(
         Definition::Json(json) => {
             let restructured_doc = &json.doc;
 
+            let json_name = symbol.title();
+
             let _ignored = writeln!(
                 content,
                 "JSON: {}\n{}\n\n{}\n\n\n",
-                json.name,
-                "=".repeat("JSON: ".len() + json.name.len()),
+                json_name,
+                "=".repeat("JSON: ".len() + json_name.len()),
                 restructured_doc
             );
 
             for field in json.fields_sorted() {
-                let field_name = stringcase::title_case(&field.name);
+                let field_title = symbols.query_field(&MemberRef::JsonField {
+                    def: def_ref,
+                    field: field.index,
+                });
 
                 let _ignored = writeln!(
                     content,
                     "Field: {}\n{}\n",
-                    field_name,
-                    "-".repeat("Field: ".len() + field_name.len())
+                    field_title,
+                    "-".repeat("Field: ".len() + field_title.len())
                 );
 
                 let restructured_field_doc = &field.doc;
 
                 match &field.field_type {
                     JsonFieldType::Single(f) => {
-                        let datatype = convert_datatype(registry, &f.type_);
+                        let datatype = convert_datatype(symbols, &f.type_);
                         let _ignored = writeln!(
                             content,
                             "* Key: {}
@@ -109,14 +214,20 @@ fn generate_restructured_text(
                         content.push_str("Can only be one of *these* possible types:\n\n");
 
                         for f in fields {
-                            let datatype = convert_datatype(registry, &f.type_);
+                            let datatype = convert_datatype(symbols, &f.type_);
+
+                            let title = symbols.query_field(&MemberRef::JsonFieldVariant {
+                                def: def_ref,
+                                field: field.index,
+                                variant: f.index,
+                            });
 
                             let _ignored = writeln!(
                                 content,
                                 "* {}
    * Key: {}
    * Type: {}",
-                                f.name, f.key, datatype,
+                                title, f.key, datatype,
                             );
                         }
                     }
@@ -133,23 +244,28 @@ fn generate_restructured_text(
 
             let restructured_doc = &int_enum.doc;
 
+            let def_title = symbol.title();
+
             let _ignored = writeln!(
                 content,
                 "{ENUM_HEADER}{}\n{}\n\n{}\n\n\n",
-                int_enum.name,
-                "=".repeat(ENUM_HEADER.len() + int_enum.name.len()),
+                def_title,
+                "=".repeat(ENUM_HEADER.len() + def_title.len()),
                 restructured_doc
             );
 
             for variant in int_enum.sorted_variants() {
                 const VARIANT_HEADER: &str = "Variant: ";
 
-                let variant_name = stringcase::pascal_case(&variant.name);
+                let variant_title = symbols.query_field(&MemberRef::IntEnumVariant {
+                    def: def_ref,
+                    variant: variant.index,
+                });
 
                 let _ignored = writeln!(
                     content,
-                    "{VARIANT_HEADER}{variant_name}\n{}\n\n",
-                    "-".repeat(VARIANT_HEADER.len() + variant_name.len()),
+                    "{VARIANT_HEADER}{variant_title}\n{}\n\n",
+                    "-".repeat(VARIANT_HEADER.len() + variant_title.len()),
                 );
 
                 if let Some(value) = variant.value {
@@ -176,17 +292,20 @@ fn generate_restructured_text(
             for variant in string_enum.sorted_variants() {
                 const VARIANT_HEADER: &str = "Variant: ";
 
-                let variant_name = stringcase::pascal_case(&variant.name);
+                let variant_title = symbols.query_field(&MemberRef::StringEnumVariant {
+                    def: def_ref,
+                    variant: variant.index,
+                });
 
                 let _ignored = writeln!(
                     content,
-                    "{VARIANT_HEADER}{variant_name}
+                    "{VARIANT_HEADER}{variant_title}
 {}
 
 * Value: {}
 
 {}\n",
-                    "-".repeat(VARIANT_HEADER.len() + variant_name.len()),
+                    "-".repeat(VARIANT_HEADER.len() + variant_title.len()),
                     variant.value,
                     variant.doc
                 );
@@ -197,7 +316,7 @@ fn generate_restructured_text(
     Ok(content)
 }
 
-fn convert_datatype(registry: &DefinitionRegistry, datatype: &DataType) -> String {
+fn convert_datatype(symbols: &RestSymbolTable, datatype: &DataType) -> String {
     match datatype {
         DataType::I32 {
             encoding: NumberEncoding::Number,
@@ -254,8 +373,8 @@ fn convert_datatype(registry: &DefinitionRegistry, datatype: &DataType) -> Strin
         DataType::Map { key, value } => {
             format!(
                 "{} => ({})",
-                convert_datatype(registry, key),
-                convert_datatype(registry, value)
+                convert_datatype(symbols, key),
+                convert_datatype(symbols, value)
             )
         }
 
@@ -271,7 +390,7 @@ fn convert_datatype(registry: &DefinitionRegistry, datatype: &DataType) -> Strin
                 ArraySeparator::Colon => ":",
             };
 
-            let datatype = convert_datatype(registry, inner_type);
+            let datatype = convert_datatype(symbols, inner_type);
 
             match size {
                 ArraySize::Dynamic => {
@@ -285,7 +404,7 @@ fn convert_datatype(registry: &DefinitionRegistry, datatype: &DataType) -> Strin
         }
 
         DataType::Array { inner_type, size } => {
-            let datatype = convert_datatype(registry, inner_type);
+            let datatype = convert_datatype(symbols, inner_type);
 
             match size {
                 ArraySize::Dynamic => {
@@ -302,20 +421,18 @@ fn convert_datatype(registry: &DefinitionRegistry, datatype: &DataType) -> Strin
             encoding,
             definition,
         } => {
-            let other_definition = registry.get(*definition);
-
-            let definition_name = stringcase::title_case(other_definition.name());
-            let definition_path = other_definition.name();
+            let other_symbol = symbols.query(*definition);
 
             match encoding {
                 DefinitionEncoding::Native => {
-                    format!("`{} <{}.rst>`_", definition_name, definition_path)
+                    format!("`{} <{}>`_", other_symbol.title(), other_symbol.filename())
                 }
 
                 DefinitionEncoding::String => {
                     format!(
                         "`{} <{}.rst>`_ (as string)",
-                        definition_name, definition_path
+                        other_symbol.title(),
+                        other_symbol.filename()
                     )
                 }
             }

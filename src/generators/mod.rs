@@ -16,6 +16,7 @@ use crate::intermediate::{DefinitionRegistry, schema::*};
 
 pub mod cpp;
 pub mod restructured_text;
+pub mod symbols;
 pub mod utils;
 
 pub use cpp::CxxGenerator;
